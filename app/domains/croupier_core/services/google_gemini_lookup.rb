@@ -105,7 +105,7 @@ module Domains
       def self.generate_product_description(barcode:, product_name:)
         Rails.logger.info("[Gemini] #{barcode} - Generating description for '#{product_name}'")
 
-        model    = 'gemini-2.5-flash'
+        model    = 'gemini-3.5-flash-lite'
         endpoint = URI(
           "https://generativelanguage.googleapis.com/v1beta/models/#{model}:generateContent"
         )
