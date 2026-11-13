@@ -69,7 +69,7 @@ document.getElementById("google-gimini-btn")?.addEventListener("click", async fu
   descriptionField.value = "Generating description…";
 
   const API_KEY = googlegiminikey;
-  const MODEL = "gemini-2.5-flash";
+  const MODEL = "gemini-3.5-flash-lite";
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${API_KEY}`;
 
   const prompt = `Provide a single paragraph, concise, and nicely summarized Product Description similar to Google AI Mode response for barcode ${barcode}${productName ? ` and product name "${productName}"` : ""}.`;

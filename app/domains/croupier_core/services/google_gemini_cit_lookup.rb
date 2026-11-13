@@ -11,7 +11,7 @@ module Domains
       def self.generate_company_data(company_name:, brick_title:)
         raise ArgumentError, "Company name required" if company_name.blank?
         # Step 1: Specify the AI model to use
-        model = 'gemini-2.5-flash'
+        model = 'gemini-3.5-flash-lite'
 
         # Step 2: Build the endpoint URL
         endpoint = URI(
