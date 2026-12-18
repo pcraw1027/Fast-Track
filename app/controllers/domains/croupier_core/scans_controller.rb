@@ -1,4 +1,6 @@
 class Domains::CroupierCore::ScansController < ApplicationController
+  include ScanReportDateRange
+
   before_action :set_scan, only: %i[ edit update destroy ]
   before_action :authenticate_user!, only: %i[ new edit update create destroy ]
 
@@ -91,8 +93,101 @@ class Domains::CroupierCore::ScansController < ApplicationController
     end
   end
 
+  def scan_aggregate_report
+    @user_ids_text = params[:user_ids].to_s.strip
+    @start_date_text = params[:start_date].to_s.strip
+    @end_date_text = params[:end_date].to_s.strip
+    @errors = []
+    return if @user_ids_text.empty? && @start_date_text.empty? && @end_date_text.empty?
 
-  private
+    start_date, end_date = parse_date_range
+    user_ids = parse_user_ids
+    return if @errors.any?
+
+    @users = find_users(user_ids)
+    @report = Domains::CroupierCore::ScanAggregateReport.new(user_ids, start_date: start_date, end_date: end_date)
+  end
+
+  def user_scan_report
+      @user_id = params[:user_id].to_s.strip
+      @start_date_text = params[:start_date].to_s.strip
+      @end_date_text = params[:end_date].to_s.strip
+      @errors = []
+      return if @user_id.empty?
+
+      @errors << "Enter a user ID as a whole number, for example 25." unless @user_id.match?(/\A\d{1,18}\z/)
+      start_date, end_date = parse_date_range
+      return if @errors.any?
+
+      @user = find_user(@user_id)
+      @report = Domains::CroupierCore::ScanDayReport.new(
+        @user_id.to_i,
+        page: params[:page].to_s.first(6),
+        start_date: start_date,
+        end_date: end_date
+      )
+    end
+
+    private
+
+    # Both dates are optional. Adds to @errors when a rule is broken.
+    def parse_date_range
+      today = Time.zone.today
+      start_date = parse_date(@start_date_text, "Start date")
+      end_date = parse_date(@end_date_text, "End date")
+
+      if end_date && end_date > today
+        @errors << "End date must be today (#{today.strftime('%-d %b %Y')}) or earlier."
+      end
+      if start_date && start_date > today
+        @errors << "Start date must be today (#{today.strftime('%-d %b %Y')}) or earlier."
+      end
+      if start_date && end_date && start_date > end_date
+        @errors << "Start date must be on or before the end date."
+      end
+
+      [start_date, end_date]
+    end
+
+    def parse_date(text, name)
+      return nil if text.empty?
+
+      Date.iso8601(text)
+    rescue ArgumentError
+      @errors << "#{name} is not a valid date. Use the date picker, or the format YYYY-MM-DD."
+      nil
+    end
+
+    # Change User to your user model if it lives in a namespace.
+    def find_user(id)
+      Domains::Users::User.find_by(id: id)
+    end
+
+     # "2" or "2, 25, 50". Keeps the order entered and drops repeats.
+    def parse_user_ids
+      parts = @user_ids_text.split(",").map(&:strip).reject(&:empty?)
+      if parts.empty?
+        @errors << "Enter at least one user ID, for example 2 or 2, 25, 50."
+        return []
+      end
+
+      invalid = parts.reject { |part| part.match?(/\A\d{1,18}\z/) }
+      if invalid.any?
+        @errors << "These are not valid user IDs: #{invalid.first(5).join(', ')}. Use whole numbers separated by commas."
+      end
+
+      ids = parts.grep(/\A\d{1,18}\z/).map(&:to_i).uniq
+      limit = Domains::CroupierCore::ScanAggregateReport::MAX_USERS
+      @errors << "Enter #{limit} user IDs or fewer at a time." if ids.size > limit
+      ids
+    end
+
+    # Change User to your user model if it lives in a namespace.
+    def find_users(ids)
+      Domains::Users::User.where(id: ids).index_by(&:id)
+    end
+
+
 
     # Use callbacks to share common setup or constraints between actions.
     def set_scan

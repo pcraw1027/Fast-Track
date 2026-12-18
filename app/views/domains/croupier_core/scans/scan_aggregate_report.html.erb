@@ -1,0 +1,125 @@
+<style>
+  .agg-report { max-width: 1040px; margin: 0 auto; padding: 24px 16px; color: #1f2933; font-family: system-ui, sans-serif; line-height: 1.45; }
+  .agg-report h1 { margin: 0 0 16px; font-size: 24px; }
+  .agg-report h2 { margin: 0; font-size: 20px; }
+  .agg-report h3 { margin: 0; font-size: 16px; }
+  .agg-report form { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin-bottom: 24px; }
+  .agg-report .field { display: flex; flex-direction: column; gap: 4px; }
+  .agg-report .field label { font-size: 14px; font-weight: 600; }
+  .agg-report form input { padding: 8px 10px; border: 1px solid #8793a0; border-radius: 4px; font-size: 16px; }
+  .agg-report form input[type="submit"] { border-color: #0b5cad; background: #0b5cad; color: #fff; cursor: pointer; }
+  .agg-report .hint { flex-basis: 100%; margin: -4px 0 0; color: #56616d; font-size: 13px; }
+  .agg-report .errors { margin: 0 0 20px; padding: 10px 14px 10px 32px; border-left: 4px solid #b42318; background: #fdecea; color: #7a1a12; }
+  .agg-report .muted { margin: 2px 0; color: #56616d; font-size: 14px; }
+  .agg-report .user { margin: 32px 0; padding-top: 16px; border-top: 3px solid #1f2933; }
+  .agg-report .day { margin-top: 22px; }
+  .agg-report .table-wrap { overflow-x: auto; }
+  .agg-report table { width: 100%; min-width: 640px; margin-top: 8px; border-collapse: collapse; font-size: 15px; }
+  .agg-report th, .agg-report td { padding: 6px 8px; border-bottom: 1px solid #d9dee3; text-align: left; vertical-align: top; }
+  .agg-report th { color: #56616d; font-size: 13px; white-space: nowrap; }
+  .agg-report td.num, .agg-report th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .agg-report td.time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .agg-report .null-address { color: #8a4b00; font-style: italic; }
+</style>
+
+<div class="agg-report">
+  <h1>Scan aggregate report</h1>
+
+  <%= form_with url: scan_aggregate_report_domains_croupier_core_scans_path, method: :get, local: true do %>
+    <div class="field">
+      <%= label_tag :user_ids, "User IDs" %>
+      <%= text_field_tag :user_ids, @user_ids_text, required: true, size: 24, placeholder: "2, 25, 50" %>
+    </div>
+    <div class="field">
+      <%= label_tag :start_date, "Start date" %>
+      <%= date_field_tag :start_date, @start_date_text, max: Time.zone.today %>
+    </div>
+    <div class="field">
+      <%= label_tag :end_date, "End date" %>
+      <%= date_field_tag :end_date, @end_date_text, max: Time.zone.today %>
+    </div>
+    <%= submit_tag "Run report", name: nil %>
+    <p class="hint">
+      Separate user IDs with commas. Leave the dates blank to read all scans.
+      Dates with fewer than <%= Domains::CroupierCore::ScanAggregateReport::MIN_SCANS_PER_DAY %> scans are left out.
+    </p>
+  <% end %>
+
+  <% if @errors.any? %>
+    <ul class="errors" role="alert">
+      <% @errors.each do |error| %>
+        <li><%= error %></li>
+      <% end %>
+    </ul>
+  <% elsif @report %>
+    <p class="muted">
+      <%= aggregate_range_label(@report) %>. Times are in <%= Time.zone.name %>.
+      A new address batch starts each time the address changes; each run of scans with no address is its own batch.
+    </p>
+
+    <% @report.sections.each do |section| %>
+      <section class="user">
+        <h2><%= aggregate_user_label(@users, section.user_id) %></h2>
+        <p class="muted">
+          <% if section.days.any? %>
+            <%= pluralize(section.scans_count, "scan") %> on <%= pluralize(section.days.size, "date") %>,
+            in <%= pluralize(section.batches_count, "address batch") %>.
+          <% elsif section.skipped_days.zero? %>
+            <%= @users[section.user_id] ? "No scans" : "No user or scans found with this ID" %><%= " in these dates" if @report.date_filtered? %>.
+          <% end %>
+          <% if section.skipped_days > 0 %>
+            Left out: <%= pluralize(section.skipped_days, "date") %> with fewer than
+            <%= Domains::CroupierCore::ScanAggregateReport::MIN_SCANS_PER_DAY %> scans
+            (<%= pluralize(section.skipped_scans, "scan") %>).
+          <% end %>
+        </p>
+
+        <% section.days.each do |day| %>
+          <div class="day">
+            <h3><%= day.date.strftime("%A %-d %B %Y") %></h3>
+            <p class="muted">
+              <%= aggregate_time(day.first_scan_at) %> to <%= aggregate_time(day.last_scan_at) %>,
+              <%= pluralize(day.scans_count, "scan") %>
+              <% if day.null_address_scans > 0 %>
+                (<%= day.null_address_scans %> with no address)
+              <% end %>
+            </p>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="num">Scan ID start</th>
+                    <th class="num">Scan ID end</th>
+                    <th>First scan</th>
+                    <th>Last scan</th>
+                    <th class="num">Scans</th>
+                    <th>Address</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <% day.batches.each do |batch| %>
+                    <tr>
+                      <td class="num"><%= batch.first_scan_id %></td>
+                      <td class="num"><%= batch.last_scan_id %></td>
+                      <td class="time"><%= aggregate_time(batch.first_scan_at) %></td>
+                      <td class="time"><%= aggregate_time(batch.last_scan_at) %></td>
+                      <td class="num"><%= batch.scans_count %></td>
+                      <td>
+                        <% if batch.null_address? %>
+                          <span class="null-address">No address</span>
+                        <% else %>
+                          <%= batch.address %>
+                        <% end %>
+                      </td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        <% end %>
+      </section>
+    <% end %>
+  <% end %>
+</div>

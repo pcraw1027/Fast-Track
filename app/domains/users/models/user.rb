@@ -57,6 +57,7 @@ module Domains
               mount_uploader :photo, Uploaders::PhotoUploader
               mount_uploader :avatar, Uploaders::AvatarUploader
 
+              
               has_many :scans, class_name: "Domains::CroupierCore::Scan", dependent: :destroy
               has_many :upload_records, class_name: "Domains::CroupierCore::UploadRecord", dependent: :destroy
               has_many :bit_records, class_name: "Domains::CroupierCore::BitRecord", dependent: :destroy

@@ -65,7 +65,10 @@ module MonolithRoutes
               resources :pit_records
               resources :upload_records
               resources :bit_records
-              resources :scans
+              resources :scans do 
+                get :user_scan_report, on: :collection
+                get :scan_aggregate_report, on: :collection
+              end
               resources :capture_histories
               
             end

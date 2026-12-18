@@ -1,0 +1,144 @@
+<style>
+  .scan-report { max-width: 960px; margin: 0 auto; padding: 24px 16px; color: #1f2933; font-family: system-ui, sans-serif; line-height: 1.45; }
+  .scan-report h1 { margin: 0 0 16px; font-size: 24px; }
+  .scan-report h2 { margin: 0; font-size: 19px; }
+  .scan-report h3 { margin: 0; font-size: 16px; }
+  .scan-report a { color: #0b5cad; }
+  .scan-report form { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin-bottom: 24px; }
+  .scan-report .field { display: flex; flex-direction: column; gap: 4px; }
+  .scan-report .field label { font-size: 14px; font-weight: 600; }
+  .scan-report form input { padding: 8px 10px; border: 1px solid #8793a0; border-radius: 4px; font-size: 16px; }
+  .scan-report form input[type="submit"] { border-color: #0b5cad; background: #0b5cad; color: #fff; cursor: pointer; }
+  .scan-report .hint { flex-basis: 100%; margin: -4px 0 0; color: #56616d; font-size: 13px; }
+  .scan-report .errors { margin: 0 0 20px; padding: 10px 14px 10px 32px; border-left: 4px solid #b42318; background: #fdecea; color: #7a1a12; }
+  .scan-report .muted { margin: 2px 0; color: #56616d; font-size: 14px; }
+  .scan-report .day { margin: 28px 0; padding-top: 16px; border-top: 2px solid #1f2933; }
+  .scan-report .location { margin-top: 20px; }
+  .scan-report .table-wrap { overflow-x: auto; }
+  .scan-report table { width: 100%; min-width: 560px; margin-top: 8px; border-collapse: collapse; table-layout: fixed; font-size: 15px; }
+  .scan-report th, .scan-report td { padding: 7px 8px; border-bottom: 1px solid #d9dee3; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+  .scan-report th { color: #56616d; font-size: 13px; }
+  .scan-report th:first-child { width: 45%; }
+  .scan-report .product { display: flex; align-items: center; gap: 10px; }
+  .scan-report .thumb, .scan-report .no-image { flex: none; width: 50px; height: 50px; border-radius: 4px; }
+  .scan-report .thumb { display: block; object-fit: cover; background: #eef1f4; }
+  .scan-report .no-image { display: flex; align-items: center; justify-content: center; background: #eef1f4; color: #6b7682; font-size: 10px; text-align: center; }
+  .scan-report .pages { display: flex; justify-content: space-between; }
+</style>
+
+<div class="scan-report">
+  <h1>Scan history</h1>
+
+  <%= form_with url: user_scan_report_domains_croupier_core_scans_path, method: :get, local: true do %>
+    <div class="field">
+      <%= label_tag :user_id, "User ID" %>
+      <%= text_field_tag :user_id, @user_id, inputmode: "numeric", required: true, size: 12 %>
+    </div>
+    <div class="field">
+      <%= label_tag :start_date, "Start date" %>
+      <%= date_field_tag :start_date, @start_date_text, max: Time.zone.today %>
+    </div>
+    <div class="field">
+      <%= label_tag :end_date, "End date" %>
+      <%= date_field_tag :end_date, @end_date_text, max: Time.zone.today %>
+    </div>
+    <%= submit_tag "Show scans", name: nil %>
+    <p class="hint">Leave the dates blank to see all of the user's scans.</p>
+  <% end %>
+
+  <% if @errors.any? %>
+    <ul class="errors" role="alert">
+      <% @errors.each do |error| %>
+        <li><%= error %></li>
+      <% end %>
+    </ul>
+  <% elsif @report %>
+    <h2><%= scan_report_user_label(@user, @user_id) %></h2>
+    <p class="muted">
+      <%= scan_report_range_label(@report) %>.
+      Only days with <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> or more scans are shown.
+      Times are in <%= Time.zone.name %>.
+    </p>
+
+    <% if @report.days.empty? %>
+      <% if @report.page > 1 %>
+        <p>There are no more days to show.</p>
+      <% elsif @report.any_scans_in_range? %>
+        <p>This user has scans<%= " in these dates" if @report.date_filtered? %>, but no day with <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> or more.</p>
+      <% elsif @report.date_filtered? && @report.any_scans? %>
+        <p>This user has no scans in these dates. Try a wider range, or clear the dates.</p>
+      <% elsif @user %>
+        <p>This user has no scans.</p>
+      <% else %>
+        <p>No user or scans found with this ID.</p>
+      <% end %>
+    <% end %>
+
+    <% @report.days.each do |day| %>
+      <section class="day">
+        <h2><%= day.date.strftime("%A %-d %B %Y") %></h2>
+        <p class="muted">
+          <%= pluralize(day.scans_count, "scan") %>,
+          <%= pluralize(day.products_count, "product") %>,
+          <%= pluralize(day.locations.size, "location stop") %>
+        </p>
+
+        <% day.locations.each do |location| %>
+          <div class="location">
+            <h3>
+              <%= scan_report_time_range(location) %>:
+              <%= location.addresses.any? ? location.addresses.join(" / ") : "No address" %>
+            </h3>
+            <p class="muted">
+              <% if location.lat && location.lng %>
+                <%= link_to "#{location.lat}, #{location.lng}",
+                            "https://www.google.com/maps?q=#{location.lat},#{location.lng}",
+                            target: "_blank", rel: "noopener noreferrer" %>,
+              <% else %>
+                Coordinates not recorded,
+              <% end %>
+              <%= pluralize(location.scans.size, "scan") %>,
+              <%= "scan ID".pluralize(location.scans.size) %> <%= scan_report_id_range(location) %>
+            </p>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Product</th><th>Barcode</th><th>Times scanned</th><th>Scan IDs</th></tr>
+                </thead>
+                <tbody>
+                  <% location.products.each do |row| %>
+                    <tr>
+                      <td>
+                        <div class="product">
+                          <%= scan_report_product_image(row.product) %>
+                          <span><%= scan_report_product(row) %></span>
+                        </div>
+                      </td>
+                      <td><%= row.barcodes.join(", ").presence || "None" %></td>
+                      <td><%= row.scans.size %></td>
+                      <td><%= row.scan_ids.join(", ") %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        <% end %>
+      </section>
+    <% end %>
+
+    <div class="pages">
+      <span>
+        <% if @report.page > 1 %>
+          <%= link_to "Newer days", scan_report_page_path(@report.page - 1) %>
+        <% end %>
+      </span>
+      <span>
+        <% if @report.next_page? %>
+          <%= link_to "Older days", scan_report_page_path(@report.page + 1) %>
+        <% end %>
+      </span>
+    </div>
+  <% end %>
+</div>
