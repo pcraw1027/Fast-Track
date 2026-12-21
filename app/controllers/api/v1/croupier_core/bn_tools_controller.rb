@@ -1,8 +1,9 @@
 class Api::V1::CroupierCore::BnToolsController < Api::V1::BaseController
+  include AuthorizesWithPolicy
   before_action :authenticate_user!
-  before_action :validate_request_user
   before_action :validate_lat_lng, only: :nearby_addresses 
   before_action :require_address_param, only: :activity_stats
+  authorize_with Policies::BarcodeNinjaAccessPolicy
 
 
   def activity_stats
@@ -47,12 +48,5 @@ class Api::V1::CroupierCore::BnToolsController < Api::V1::BaseController
     render json: { error: 'Invalid or missing Lat or Lng' }, status: :bad_request
   end
 
-  
-  def validate_request_user
-    unless current_user.barcode_ninja? || current_user.barcode_ninja_manager?
-      render json: { error: 'You must be a barcode ninja or a barcode ninja manager' }, status: :unauthorized
-    end
-  end
-
-
+ 
 end

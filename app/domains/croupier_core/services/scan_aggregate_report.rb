@@ -13,6 +13,7 @@ module Domains
     # - Each user is processed on their own; scans are never mixed across users.
     # - A date is a whole day in the app's time zone (config.time_zone).
     # - Dates with fewer than MIN_SCANS_PER_DAY scans are left out.
+    # - Times and order come from created_at, the actual time the scan was saved.
     # - Within a date, scans are taken in time order and a new batch starts whenever the
     #   address changes. Only the address field is used, not lat/lng. A blank address
     #   counts as null, and each run of null-address scans is its own batch. Returning to
@@ -21,8 +22,12 @@ module Domains
       MIN_SCANS_PER_DAY = 6
       MAX_USERS = 25
 
-      # scan_date can be empty, so fall back to created_at
-      SCANNED_AT = "COALESCE(scans.scan_date, scans.created_at)".freeze
+      # The date a scan belongs to. scan_date can be empty, so fall back to created_at.
+      SCAN_DAY_SOURCE = "COALESCE(scans.scan_date, scans.created_at)".freeze
+
+      # The actual time of a scan. scan_date is saved as a date only (midnight),
+      # so the real time of day comes from created_at.
+      SCANNED_AT = "scans.created_at".freeze
 
       Section = Struct.new(:user_id, :days, :skipped_days, :skipped_scans) do
         def scans_count
@@ -172,7 +177,7 @@ module Domains
       # Times are stored in UTC, so convert before taking the date
       def day_sql
         zone = Scan.connection.quote(Time.zone.tzinfo.name)
-        "(#{SCANNED_AT} AT TIME ZONE 'UTC' AT TIME ZONE #{zone})::date"
+        "(#{SCAN_DAY_SOURCE} AT TIME ZONE 'UTC' AT TIME ZONE #{zone})::date"
       end
     end
   end

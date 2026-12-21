@@ -42,17 +42,16 @@ module ScanReportsHelper
   end
 
   def scan_report_time_range(location)
-    [location.started_at, location.ended_at].map { |time| time.strftime("%H:%M") }.uniq.join(" to ")
+    [location.started_at, location.ended_at].map { |time| time.strftime("%Y-%m-%d %H:%M:%S %Z") }.uniq.join(" to ")
   end
 
   def scan_report_id_range(location)
     [location.scan_ids.first, location.scan_ids.last].uniq.join(" to ")
   end
 
-
-    # Keeps the user and dates when moving between pages
+  # Keeps the user and dates when moving between pages
   def scan_report_page_path(page)
-    url_for(user_id: @user_id, start_date: @start_date_text.presence,
-            end_date: @end_date_text.presence, page: page, only_path: true)
+    scan_reports_path(user_id: @user_id, start_date: @start_date_text.presence,
+                      end_date: @end_date_text.presence, page: page)
   end
 end

@@ -11,8 +11,12 @@ module Domains
       MIN_SCANS_PER_DAY = 5
       DAYS_PER_PAGE = 10
 
-      # scan_date can be empty, so fall back to created_at
-      SCANNED_AT = "COALESCE(scans.scan_date, scans.created_at)".freeze
+      # The date a scan belongs to. scan_date can be empty, so fall back to created_at.
+      SCAN_DAY_SOURCE = "COALESCE(scans.scan_date, scans.created_at)".freeze
+
+      # The actual time of a scan. scan_date is saved as a date only (midnight),
+      # so the real time of day comes from created_at.
+      SCANNED_AT = "scans.created_at".freeze
 
       Day = Struct.new(:date, :locations) do
         def scans_count
@@ -76,8 +80,14 @@ module Domains
         end
       end
 
+      # The actual time of a scan
       def self.scanned_at(scan)
-        (scan.scan_date || scan.created_at).in_time_zone
+        scan.created_at.in_time_zone
+      end
+
+      # The date a scan belongs to, matching day_sql
+      def self.scan_day(scan)
+        (scan.scan_date || scan.created_at).in_time_zone.to_date
       end
 
       attr_reader :user_id, :page, :start_date, :end_date
@@ -92,7 +102,7 @@ module Domains
       # Newest day first
       def days
         @days ||= begin
-          scans_by_date = scans_on(dates).group_by { |scan| self.class.scanned_at(scan).to_date }
+          scans_by_date = scans_on(dates).group_by { |scan| self.class.scan_day(scan) }
           dates.map { |date| Day.new(date, split_by_location(scans_by_date.fetch(date, []))) }
         end
       end
@@ -165,7 +175,7 @@ module Domains
       # Times are stored in UTC, so convert before taking the date
       def day_sql
         zone = Scan.connection.quote(Time.zone.tzinfo.name)
-        "(#{SCANNED_AT} AT TIME ZONE 'UTC' AT TIME ZONE #{zone})::date"
+        "(#{SCAN_DAY_SOURCE} AT TIME ZONE 'UTC' AT TIME ZONE #{zone})::date"
       end
     end
   end
