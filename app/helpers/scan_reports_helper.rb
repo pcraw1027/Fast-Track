@@ -51,7 +51,8 @@ module ScanReportsHelper
 
   # Keeps the user and dates when moving between pages
   def scan_report_page_path(page)
-    scan_reports_path(user_id: @user_id, start_date: @start_date_text.presence,
-                      end_date: @end_date_text.presence, page: page)
+    url_for(user_id: @user_id, start_date: @start_date_text.presence,
+            end_date: @end_date_text.presence, page: page, only_path: true)
   end
 end
+
