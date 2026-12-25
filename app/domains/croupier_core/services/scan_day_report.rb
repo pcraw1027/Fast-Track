@@ -6,16 +6,17 @@ module Domains
     #   report.days.each { |day| day.date; day.locations.each(&:products) }
     #
     # Days follow the app's time zone (config.time_zone). Days with fewer than
-    # MIN_SCANS_PER_DAY scans in total are left out. Leave either date nil for no limit on that side.
+    # MIN_SCANS_PER_DAY scans in total are left out. Only scans with scan_mode SCAN_MODE are read. Leave either date nil for no limit on that side.
+    #
+    # Everything (the day a scan falls on, the date filter, the times and the order) uses
+    # created_at, the actual time the scan was saved. scan_date is not used: it holds only a
+    # date (midnight), and mixing the two columns made days and times disagree.
     class ScanDayReport
       MIN_SCANS_PER_DAY = 5
+      # Only scans with this scan_mode are read
+      SCAN_MODE = 1
       DAYS_PER_PAGE = 10
 
-      # The date a scan belongs to. scan_date can be empty, so fall back to created_at.
-      SCAN_DAY_SOURCE = "COALESCE(scans.scan_date, scans.created_at)".freeze
-
-      # The actual time of a scan. scan_date is saved as a date only (midnight),
-      # so the real time of day comes from created_at.
       SCANNED_AT = "scans.created_at".freeze
 
       Day = Struct.new(:date, :locations) do
@@ -85,9 +86,9 @@ module Domains
         scan.created_at.in_time_zone
       end
 
-      # The date a scan belongs to, matching day_sql
+      # The day a scan falls on, in the app's time zone (matches day_sql)
       def self.scan_day(scan)
-        (scan.scan_date || scan.created_at).in_time_zone.to_date
+        scanned_at(scan).to_date
       end
 
       attr_reader :user_id, :page, :start_date, :end_date
@@ -115,6 +116,28 @@ module Domains
         start_date.present? || end_date.present?
       end
 
+      # Scans read for this user in the date range, before the per-day minimum
+      def scans_in_range_count
+        @scans_in_range_count ||= scans_in_range.reorder(nil).count
+      end
+
+      # Days in the range left out for having fewer than MIN_SCANS_PER_DAY scans,
+      # newest first, as { date => scans }. Shown on the page so no scans go missing silently.
+      def skipped_days
+        @skipped_days ||= scans_in_range
+          .reorder(nil)
+          .group(Arel.sql(day_sql))
+          .having("COUNT(*) < ?", MIN_SCANS_PER_DAY)
+          .count
+          .sort_by { |date, _| date }
+          .reverse
+          .to_h
+      end
+
+      def skipped_scans_count
+        skipped_days.values.sum
+      end
+
       # Any scans at all for this user, ignoring the dates
       def any_scans?
         user_scans.exists?
@@ -128,15 +151,20 @@ module Domains
       private
 
       def user_scans
-        Scan.where(user_id: user_id)
+        Scan.where(user_id: user_id, scan_mode: SCAN_MODE)
       end
 
-      # Filters on whole days in the app's time zone, matching how scans are grouped
+      # Whole days in the app's time zone. Compares created_at directly so the database
+      # can use an index, and so the filter matches the days shown exactly.
       def scans_in_range
         scope = user_scans
-        scope = scope.where("#{day_sql} >= ?", start_date) if start_date
-        scope = scope.where("#{day_sql} <= ?", end_date) if end_date
+        scope = scope.where("scans.created_at >= ?", day_start(start_date)) if start_date
+        scope = scope.where("scans.created_at < ?", day_start(end_date + 1)) if end_date
         scope
+      end
+
+      def day_start(date)
+        Time.zone.local(date.year, date.month, date.day)
       end
 
       def dates
@@ -159,11 +187,13 @@ module Domains
       def scans_on(dates)
         return [] if dates.empty?
 
+        # dates is newest first; fetch the whole span, then keep only the listed days
         user_scans
-          .where("#{day_sql} IN (?)", dates)
+          .where("scans.created_at >= ? AND scans.created_at < ?", day_start(dates.last), day_start(dates.first + 1))
           .includes(product: { product_variants: :media })
           .reorder(Arel.sql("#{SCANNED_AT}, scans.id"))
           .to_a
+          .select { |scan| dates.include?(self.class.scan_day(scan)) }
       end
 
       # Starts a new location each time lat or lng differs from the previous scan
@@ -175,7 +205,7 @@ module Domains
       # Times are stored in UTC, so convert before taking the date
       def day_sql
         zone = Scan.connection.quote(Time.zone.tzinfo.name)
-        "(#{SCAN_DAY_SOURCE} AT TIME ZONE 'UTC' AT TIME ZONE #{zone})::date"
+        "(#{SCANNED_AT} AT TIME ZONE 'UTC' AT TIME ZONE #{zone})::date"
       end
     end
   end

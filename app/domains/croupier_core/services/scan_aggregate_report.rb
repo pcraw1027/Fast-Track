@@ -10,6 +10,7 @@ module Domains
     #   end
     #
     # Rules
+    # - Only scans with scan_mode SCAN_MODE are read; all other scans are ignored.
     # - Each user is processed on their own; scans are never mixed across users.
     # - A date is a whole day in the app's time zone (config.time_zone).
     # - Dates with fewer than MIN_SCANS_PER_DAY scans are left out.
@@ -20,6 +21,8 @@ module Domains
     #   an address later in the day starts a new batch.
     class ScanAggregateReport
       MIN_SCANS_PER_DAY = 6
+      # Only scans with this scan_mode are read
+      SCAN_MODE = 0
       MAX_USERS = 25
 
       # The date a scan belongs to. scan_date can be empty, so fall back to created_at.
@@ -96,7 +99,7 @@ module Domains
       # Scans for the users in the date range, with the values the report needs.
       # reorder(nil) drops any default sort on Scan; any default filter still applies.
       def base_scans
-        scope = Scan.where(user_id: user_ids).reorder(nil)
+        scope = Scan.where(user_id: user_ids, scan_mode: SCAN_MODE).reorder(nil)
         scope = scope.where("#{day_sql} >= ?", start_date) if start_date
         scope = scope.where("#{day_sql} <= ?", end_date) if end_date
         scope.select(

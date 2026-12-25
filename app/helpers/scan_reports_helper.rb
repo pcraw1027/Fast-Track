@@ -51,8 +51,11 @@ module ScanReportsHelper
 
   # Keeps the user and dates when moving between pages
   def scan_report_page_path(page)
+    # url_for with only params reuses the current controller and action, whatever the route is named
     url_for(user_id: @user_id, start_date: @start_date_text.presence,
             end_date: @end_date_text.presence, page: page, only_path: true)
   end
 end
+
+
 
