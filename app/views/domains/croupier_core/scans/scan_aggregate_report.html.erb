@@ -6,7 +6,7 @@
   .agg-report form { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin-bottom: 24px; }
   .agg-report .field { display: flex; flex-direction: column; gap: 4px; }
   .agg-report .field label { font-size: 14px; font-weight: 600; }
-  .agg-report form input { padding: 8px 10px; border: 1px solid #8793a0; border-radius: 4px; font-size: 16px; }
+  .agg-report form input, .agg-report form select { padding: 8px 10px; border: 1px solid #8793a0; border-radius: 4px; background-color: #fff; font-size: 16px; }
   .agg-report form input[type="submit"] { border-color: #0b5cad; background: #0b5cad; color: #fff; cursor: pointer; }
   .agg-report .hint { flex-basis: 100%; margin: -4px 0 0; color: #56616d; font-size: 13px; }
   .agg-report .errors { margin: 0 0 20px; padding: 10px 14px 10px 32px; border-left: 4px solid #b42318; background: #fdecea; color: #7a1a12; }
@@ -38,9 +38,13 @@
       <%= label_tag :end_date, "End date" %>
       <%= date_field_tag :end_date, @end_date_text, max: Time.zone.today %>
     </div>
+    <div class="field">
+      <%= label_tag :scan_mode, "Scan mode" %>
+      <%= select_tag :scan_mode, options_for_select(scan_mode_options, @scan_mode), include_blank: "All scans" %>
+    </div>
     <%= submit_tag "Run report", name: nil %>
     <p class="hint">
-      Separate user IDs with commas. Leave the dates blank to read all scans.
+      Separate user IDs with commas. Leave the dates blank and choose All scans to read everything.
       Dates with fewer than <%= Domains::CroupierCore::ScanAggregateReport::MIN_SCANS_PER_DAY %> scans are left out.
     </p>
   <% end %>
@@ -53,7 +57,8 @@
     </ul>
   <% elsif @report %>
     <p class="muted">
-      <%= aggregate_range_label(@report) %>. Times are in <%= Time.zone.name %>.
+      <%= aggregate_range_label(@report) %>.
+      Scan mode: <%= scan_mode_label(@report.scan_mode) %>. Times are in <%= Time.zone.name %>.
       A new address batch starts each time the address changes; each run of scans with no address is its own batch.
     </p>
 
@@ -65,7 +70,7 @@
             <%= pluralize(section.scans_count, "scan") %> on <%= pluralize(section.days.size, "date") %>,
             in <%= pluralize(section.batches_count, "address batch") %>.
           <% elsif section.skipped_days.zero? %>
-            <%= @users[section.user_id] ? "No scans" : "No user or scans found with this ID" %><%= " in these dates" if @report.date_filtered? %>.
+            <%= @users[section.user_id] ? "No scans" : "No user or scans found with this ID" %><%= " with this scan mode" if @report.scan_mode %><%= " in these dates" if @report.date_filtered? %>.
           <% end %>
           <% if section.skipped_days > 0 %>
             Left out: <%= pluralize(section.skipped_days, "date") %> with fewer than

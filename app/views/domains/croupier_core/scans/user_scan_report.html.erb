@@ -7,7 +7,7 @@
   .scan-report form { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; margin-bottom: 24px; }
   .scan-report .field { display: flex; flex-direction: column; gap: 4px; }
   .scan-report .field label { font-size: 14px; font-weight: 600; }
-  .scan-report form input { padding: 8px 10px; border: 1px solid #8793a0; border-radius: 4px; font-size: 16px; }
+  .scan-report form input, .scan-report form select { padding: 8px 10px; border: 1px solid #8793a0; border-radius: 4px; background-color: #fff; font-size: 16px; }
   .scan-report form input[type="submit"] { border-color: #0b5cad; background: #0b5cad; color: #fff; cursor: pointer; }
   .scan-report .hint { flex-basis: 100%; margin: -4px 0 0; color: #56616d; font-size: 13px; }
   .scan-report .errors { margin: 0 0 20px; padding: 10px 14px 10px 32px; border-left: 4px solid #b42318; background: #fdecea; color: #7a1a12; }
@@ -24,6 +24,9 @@
   .scan-report .thumb { display: block; object-fit: cover; background: #eef1f4; }
   .scan-report .no-image { display: flex; align-items: center; justify-content: center; background: #eef1f4; color: #6b7682; font-size: 10px; text-align: center; }
   .scan-report .pages { display: flex; justify-content: space-between; }
+  .scan-report .skipped { margin-top: 6px; }
+  .scan-report .skipped summary { cursor: pointer; }
+  .scan-report .skipped p { margin: 6px 0 0 16px; }
 </style>
 
 <div class="scan-report">
@@ -42,8 +45,12 @@
       <%= label_tag :end_date, "End date" %>
       <%= date_field_tag :end_date, @end_date_text, max: Time.zone.today %>
     </div>
+    <div class="field">
+      <%= label_tag :scan_mode, "Scan mode" %>
+      <%= select_tag :scan_mode, options_for_select(scan_mode_options, @scan_mode), include_blank: "All scans" %>
+    </div>
     <%= submit_tag "Show scans", name: nil %>
-    <p class="hint">Leave the dates blank to see all of the user's scans.</p>
+    <p class="hint">Leave the dates blank and choose All scans to see all of the user's scans.</p>
   <% end %>
 
   <% if @errors.any? %>
@@ -56,19 +63,34 @@
     <h2><%= scan_report_user_label(@user, @user_id) %></h2>
     <p class="muted">
       <%= scan_report_range_label(@report) %>.
+      Scan mode: <%= scan_mode_label(@report.scan_mode) %>.
       Only days with <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> or more scans are shown.
       Times are in <%= Time.zone.name %>.
     </p>
 
+    <%# Days dropped by the minimum, so no scans go missing without notice %>
+    <% if @report.page == 1 && @report.skipped_days.any? %>
+      <details class="muted skipped">
+        <summary>
+          Left out: <%= pluralize(@report.skipped_scans_count, "scan") %> on
+          <%= pluralize(@report.skipped_days.size, "day") %> with fewer than
+          <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> scans
+          (out of <%= pluralize(@report.scans_in_range_count, "scan") %> read). Click to see the dates.
+        </summary>
+        <p><%= @report.skipped_days.map { |date, count| "#{date.strftime('%-d %b %Y')} (#{count})" }.join(", ") %></p>
+      </details>
+    <% end %>
+
     <% if @report.days.empty? %>
+      <% mode_note = @report.scan_mode ? " with this scan mode" : "" %>
       <% if @report.page > 1 %>
         <p>There are no more days to show.</p>
       <% elsif @report.any_scans_in_range? %>
-        <p>This user has scans<%= " in these dates" if @report.date_filtered? %>, but no day with <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> or more.</p>
+        <p>This user has scans<%= mode_note %><%= " in these dates" if @report.date_filtered? %>, but no day with <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> or more.</p>
       <% elsif @report.date_filtered? && @report.any_scans? %>
-        <p>This user has no scans in these dates. Try a wider range, or clear the dates.</p>
+        <p>This user has no scans<%= mode_note %> in these dates. Try a wider range, or clear the dates.</p>
       <% elsif @user %>
-        <p>This user has no scans.</p>
+        <p>This user has no scans<%= mode_note %>.</p>
       <% else %>
         <p>No user or scans found with this ID.</p>
       <% end %>
@@ -128,15 +150,17 @@
       </section>
     <% end %>
 
+    <%# Keeps every filter when moving between pages %>
+    <% page_params = { user_id: @user_id, start_date: @start_date_text.presence, end_date: @end_date_text.presence, scan_mode: @scan_mode } %>
     <div class="pages">
       <span>
         <% if @report.page > 1 %>
-          <%= link_to "Newer days", scan_report_page_path(@report.page - 1) %>
+          <%= link_to "Newer days", user_scan_report_domains_croupier_core_scans_path(page_params.merge(page: @report.page - 1)) %>
         <% end %>
       </span>
       <span>
         <% if @report.next_page? %>
-          <%= link_to "Older days", scan_report_page_path(@report.page + 1) %>
+          <%= link_to "Older days", user_scan_report_domains_croupier_core_scans_path(page_params.merge(page: @report.page + 1)) %>
         <% end %>
       </span>
     </div>

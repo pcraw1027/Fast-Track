@@ -1,6 +1,6 @@
 module Domains
   module CroupierCore
-    # Scan Aggregate Report: shows how legacy scans are concentrated by user, date and address.
+    # Scan Aggregate Report: shows how scans are concentrated by user, date and address.
     #
     #   report = ScanAggregateReport.new([2, 25], start_date: Date.new(2026, 1, 1), end_date: Date.new(2026, 9, 30))
     #   report.sections.each do |section|        # one per user, in the order entered
@@ -10,7 +10,8 @@ module Domains
     #   end
     #
     # Rules
-    # - Only scans with scan_mode SCAN_MODE are read; all other scans are ignored.
+    # - All scans are read unless scan_mode (a key of Scan.scan_modes) is given; then only
+    #   those scans are read, and the per-date minimum and the batches use only them.
     # - Each user is processed on their own; scans are never mixed across users.
     # - A date is a whole day in the app's time zone (config.time_zone).
     # - Dates with fewer than MIN_SCANS_PER_DAY scans are left out.
@@ -21,8 +22,6 @@ module Domains
     #   an address later in the day starts a new batch.
     class ScanAggregateReport
       MIN_SCANS_PER_DAY = 6
-      # Only scans with this scan_mode are read
-      SCAN_MODE = 0
       MAX_USERS = 25
 
       # The date a scan belongs to. scan_date can be empty, so fall back to created_at.
@@ -66,12 +65,13 @@ module Domains
         end
       end
 
-      attr_reader :user_ids, :start_date, :end_date
+      attr_reader :user_ids, :start_date, :end_date, :scan_mode
 
-      def initialize(user_ids, start_date: nil, end_date: nil)
+      def initialize(user_ids, start_date: nil, end_date: nil, scan_mode: nil)
         @user_ids = Array(user_ids).map(&:to_i).uniq
         @start_date = start_date
         @end_date = end_date
+        @scan_mode = scan_mode.presence
       end
 
       def date_filtered?
@@ -99,7 +99,8 @@ module Domains
       # Scans for the users in the date range, with the values the report needs.
       # reorder(nil) drops any default sort on Scan; any default filter still applies.
       def base_scans
-        scope = Scan.where(user_id: user_ids, scan_mode: SCAN_MODE).reorder(nil)
+        scope = Scan.where(user_id: user_ids).reorder(nil)
+        scope = scope.where(scan_mode: scan_mode) if scan_mode
         scope = scope.where("#{day_sql} >= ?", start_date) if start_date
         scope = scope.where("#{day_sql} <= ?", end_date) if end_date
         scope.select(

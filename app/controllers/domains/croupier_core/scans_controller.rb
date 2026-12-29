@@ -1,6 +1,8 @@
 class Domains::CroupierCore::ScansController < ApplicationController
   include ScanReportDateRange
 
+  helper_method :scan_mode_options, :scan_mode_label
+
   before_action :set_scan, only: %i[ edit update destroy ]
   before_action :authenticate_user!, only: %i[ new edit update create destroy ]
 
@@ -97,26 +99,35 @@ class Domains::CroupierCore::ScansController < ApplicationController
     @user_ids_text = params[:user_ids].to_s.strip
     @start_date_text = params[:start_date].to_s.strip
     @end_date_text = params[:end_date].to_s.strip
+    @scan_mode = params[:scan_mode].to_s.strip.presence
     @errors = []
     return if @user_ids_text.empty? && @start_date_text.empty? && @end_date_text.empty?
 
     start_date, end_date = parse_date_range
     user_ids = parse_user_ids
+    validate_scan_mode
     return if @errors.any?
 
     @users = find_users(user_ids)
-    @report = Domains::CroupierCore::ScanAggregateReport.new(user_ids, start_date: start_date, end_date: end_date)
+    @report = Domains::CroupierCore::ScanAggregateReport.new(
+      user_ids,
+      start_date: start_date,
+      end_date: end_date,
+      scan_mode: @scan_mode
+    )
   end
 
   def user_scan_report
       @user_id = params[:user_id].to_s.strip
       @start_date_text = params[:start_date].to_s.strip
       @end_date_text = params[:end_date].to_s.strip
+      @scan_mode = params[:scan_mode].to_s.strip.presence
       @errors = []
       return if @user_id.empty?
 
       @errors << "Enter a user ID as a whole number, for example 25." unless @user_id.match?(/\A\d{1,18}\z/)
       start_date, end_date = parse_date_range
+      validate_scan_mode
       return if @errors.any?
 
       @user = find_user(@user_id)
@@ -124,11 +135,29 @@ class Domains::CroupierCore::ScansController < ApplicationController
         @user_id.to_i,
         page: params[:page].to_s.first(6),
         start_date: start_date,
-        end_date: end_date
+        end_date: end_date,
+        scan_mode: @scan_mode
       )
     end
 
     private
+
+    # Choices for the scan mode filter: [["User", "user"], ...]. Read from the enum on Scan,
+    # so a value added there shows up in both reports.
+    def scan_mode_options
+      Domains::CroupierCore::Scan.scan_modes.keys.map { |mode| [scan_mode_label(mode), mode] }
+    end
+
+    def scan_mode_label(mode)
+      mode ? mode.humanize : "All scans"
+    end
+
+    # Blank means all scans. Adds to @errors when the value is not in the enum.
+    def validate_scan_mode
+      return if @scan_mode.nil? || Domains::CroupierCore::Scan.scan_modes.key?(@scan_mode)
+
+      @errors << "Choose a scan mode from the list."
+    end
 
     # Both dates are optional. Adds to @errors when a rule is broken.
     def parse_date_range
@@ -202,4 +231,3 @@ class Domains::CroupierCore::ScansController < ApplicationController
        { media_attributes: [:id, :file, :media_type, :position, :_destroy] }])
     end
 end
-

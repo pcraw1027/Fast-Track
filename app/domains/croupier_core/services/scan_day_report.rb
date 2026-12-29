@@ -6,15 +6,16 @@ module Domains
     #   report.days.each { |day| day.date; day.locations.each(&:products) }
     #
     # Days follow the app's time zone (config.time_zone). Days with fewer than
-    # MIN_SCANS_PER_DAY scans in total are left out. Only scans with scan_mode SCAN_MODE are read. Leave either date nil for no limit on that side.
+    # MIN_SCANS_PER_DAY scans in total are left out. Leave either date nil for no limit on that side.
+    #
+    # Pass scan_mode (a key of Scan.scan_modes, such as "barcode_ninja") to read only those scans.
+    # Leave it nil for all scans. The per-day minimum counts only the scans that are read.
     #
     # Everything (the day a scan falls on, the date filter, the times and the order) uses
     # created_at, the actual time the scan was saved. scan_date is not used: it holds only a
     # date (midnight), and mixing the two columns made days and times disagree.
     class ScanDayReport
       MIN_SCANS_PER_DAY = 5
-      # Only scans with this scan_mode are read
-      SCAN_MODE = 1
       DAYS_PER_PAGE = 10
 
       SCANNED_AT = "scans.created_at".freeze
@@ -91,13 +92,14 @@ module Domains
         scanned_at(scan).to_date
       end
 
-      attr_reader :user_id, :page, :start_date, :end_date
+      attr_reader :user_id, :page, :start_date, :end_date, :scan_mode
 
-      def initialize(user_id, page: 1, start_date: nil, end_date: nil)
+      def initialize(user_id, page: 1, start_date: nil, end_date: nil, scan_mode: nil)
         @user_id = user_id
         @page = [page.to_i, 1].max
         @start_date = start_date
         @end_date = end_date
+        @scan_mode = scan_mode.presence
       end
 
       # Newest day first
@@ -138,7 +140,7 @@ module Domains
         skipped_days.values.sum
       end
 
-      # Any scans at all for this user, ignoring the dates
+      # Any scans for this user in the chosen scan mode, ignoring the dates
       def any_scans?
         user_scans.exists?
       end
@@ -151,7 +153,9 @@ module Domains
       private
 
       def user_scans
-        Scan.where(user_id: user_id, scan_mode: SCAN_MODE)
+        scope = Scan.where(user_id: user_id)
+        scope = scope.where(scan_mode: scan_mode) if scan_mode
+        scope
       end
 
       # Whole days in the app's time zone. Compares created_at directly so the database
