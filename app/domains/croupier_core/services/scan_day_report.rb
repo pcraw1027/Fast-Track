@@ -11,16 +11,33 @@ module Domains
     # Pass scan_mode (a key of Scan.scan_modes, such as "barcode_ninja") to read only those scans.
     # Leave it nil for all scans. The per-day minimum counts only the scans that are read.
     #
+    # Each page holds SCANS_PER_PAGE scans, because product details and images are loaded for
+    # every scan shown. A busy day can therefore run over several pages.
+    #
     # Everything (the day a scan falls on, the date filter, the times and the order) uses
     # created_at, the actual time the scan was saved. scan_date is not used: it holds only a
     # date (midnight), and mixing the two columns made days and times disagree.
     class ScanDayReport
       MIN_SCANS_PER_DAY = 5
-      DAYS_PER_PAGE = 10
+      SCANS_PER_PAGE = 15
 
       SCANNED_AT = "scans.created_at".freeze
 
-      Day = Struct.new(:date, :locations) do
+      # One day's scans on the current page. offset is how many of the day's scans are on
+      # earlier pages; total_scans is the whole day's count, whatever page they are on.
+      Day = Struct.new(:date, :locations, :offset, :total_scans) do
+        def split?
+          scans_count < total_scans
+        end
+
+        def first_position
+          offset + 1
+        end
+
+        def last_position
+          offset + scans_count
+        end
+
         def scans_count
           locations.sum { |location| location.scans.size }
         end
@@ -92,26 +109,46 @@ module Domains
         scanned_at(scan).to_date
       end
 
-      attr_reader :user_id, :page, :start_date, :end_date, :scan_mode
+      attr_reader :user_id, :start_date, :end_date, :scan_mode
 
       def initialize(user_id, page: 1, start_date: nil, end_date: nil, scan_mode: nil)
         @user_id = user_id
-        @page = [page.to_i, 1].max
+        @requested_page = [page.to_i, 1].max
         @start_date = start_date
         @end_date = end_date
         @scan_mode = scan_mode.presence
       end
 
-      # Newest day first
+      # The days on this page, newest first, with each day's scans oldest first
       def days
         @days ||= begin
-          scans_by_date = scans_on(dates).group_by { |scan| self.class.scan_day(scan) }
-          dates.map { |date| Day.new(date, split_by_location(scans_by_date.fetch(date, []))) }
+          slices = day_slices
+          ids = slices.map { |slice| scan_ids_for(slice) }
+          scans = scans_with_products(ids.flatten)
+
+          slices.zip(ids).map do |slice, day_ids|
+            Day.new(slice[:date], split_by_location(scans.values_at(*day_ids).compact), slice[:offset], slice[:total])
+          end
         end
       end
 
-      def next_page?
-        dates_with_extra.size > DAYS_PER_PAGE
+      # The current page number. A number past the end gives the last page.
+      def page
+        [@requested_page, total_pages].min
+      end
+
+      def total_pages
+        [(shown_scans_count / SCANS_PER_PAGE.to_f).ceil, 1].max
+      end
+
+      # Scans on all pages together, after the per-day minimum
+      def shown_scans_count
+        shown_day_counts.values.sum
+      end
+
+      # For the will_paginate view helper
+      def pagination
+        WillPaginate::Collection.new(page, SCANS_PER_PAGE, shown_scans_count)
       end
 
       def date_filtered?
@@ -120,20 +157,13 @@ module Domains
 
       # Scans read for this user in the date range, before the per-day minimum
       def scans_in_range_count
-        @scans_in_range_count ||= scans_in_range.reorder(nil).count
+        day_counts.values.sum
       end
 
       # Days in the range left out for having fewer than MIN_SCANS_PER_DAY scans,
       # newest first, as { date => scans }. Shown on the page so no scans go missing silently.
       def skipped_days
-        @skipped_days ||= scans_in_range
-          .reorder(nil)
-          .group(Arel.sql(day_sql))
-          .having("COUNT(*) < ?", MIN_SCANS_PER_DAY)
-          .count
-          .sort_by { |date, _| date }
-          .reverse
-          .to_h
+        @skipped_days ||= day_counts.select { |_, count| count < MIN_SCANS_PER_DAY }
       end
 
       def skipped_scans_count
@@ -147,7 +177,7 @@ module Domains
 
       # Any scans for this user within the dates
       def any_scans_in_range?
-        scans_in_range.exists?
+        day_counts.any?
       end
 
       private
@@ -161,7 +191,7 @@ module Domains
       # Whole days in the app's time zone. Compares created_at directly so the database
       # can use an index, and so the filter matches the days shown exactly.
       def scans_in_range
-        scope = user_scans
+        scope = user_scans.where.not(created_at: nil)
         scope = scope.where("scans.created_at >= ?", day_start(start_date)) if start_date
         scope = scope.where("scans.created_at < ?", day_start(end_date + 1)) if end_date
         scope
@@ -171,33 +201,52 @@ module Domains
         Time.zone.local(date.year, date.month, date.day)
       end
 
-      def dates
-        dates_with_extra.first(DAYS_PER_PAGE)
+      def shown_day_counts
+        @shown_day_counts ||= day_counts.reject { |_, count| count < MIN_SCANS_PER_DAY }
       end
 
-      # Fetches one more than a page holds, to know whether there is a next page.
-      # reorder, not order, so Scan's default sort is dropped from the grouped query.
-      def dates_with_extra
-        @dates_with_extra ||= scans_in_range
+      # Which part of which days falls on this page
+      def day_slices
+        page_start = (page - 1) * SCANS_PER_PAGE
+        page_end = page_start + SCANS_PER_PAGE
+        day_start_position = 0
+
+        shown_day_counts.filter_map do |date, total|
+          from = [page_start - day_start_position, 0].max
+          to = [page_end - day_start_position, total].min
+          day_start_position += total
+          { date: date, offset: from, limit: to - from, total: total } if from < to
+        end
+      end
+
+      # Scans per day in the range, newest day first, as { date => scans }. One query that the
+      # page numbers, the skipped days and the totals all share.
+      # reorder(nil) drops Scan's default sort from the grouped query.
+      def day_counts
+        @day_counts ||= scans_in_range
+          .reorder(nil)
           .group(Arel.sql(day_sql))
-          .having("COUNT(*) >= ?", MIN_SCANS_PER_DAY)
-          .reorder(Arel.sql("#{day_sql} DESC"))
-          .offset((page - 1) * DAYS_PER_PAGE)
-          .limit(DAYS_PER_PAGE + 1)
-          .pluck(Arel.sql(day_sql))
+          .count
+          .sort_by { |date, _| date }
+          .reverse
+          .to_h
       end
 
-      # Loads each product's variants and media too, for the thumbnails
-      def scans_on(dates)
-        return [] if dates.empty?
-
-        # dates is newest first; fetch the whole span, then keep only the listed days
+      def scan_ids_for(slice)
         user_scans
-          .where("scans.created_at >= ? AND scans.created_at < ?", day_start(dates.last), day_start(dates.first + 1))
-          .includes(product: { product_variants: :media })
+          .where("scans.created_at >= ? AND scans.created_at < ?", day_start(slice[:date]), day_start(slice[:date] + 1))
           .reorder(Arel.sql("#{SCANNED_AT}, scans.id"))
-          .to_a
-          .select { |scan| dates.include?(self.class.scan_day(scan)) }
+          .offset(slice[:offset])
+          .limit(slice[:limit])
+          .pluck(:id)
+      end
+
+      # { id => scan }. Loads products, variants and media (for the thumbnails) together,
+      # and only for the scans on this page.
+      def scans_with_products(ids)
+        return {} if ids.empty?
+
+        Scan.where(id: ids).reorder(nil).includes(product: { product_variants: :media }).index_by(&:id)
       end
 
       # Starts a new location each time lat or lng differs from the previous scan

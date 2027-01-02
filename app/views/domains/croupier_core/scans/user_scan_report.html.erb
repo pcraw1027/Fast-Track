@@ -23,7 +23,8 @@
   .scan-report .thumb, .scan-report .no-image { flex: none; width: 50px; height: 50px; border-radius: 4px; }
   .scan-report .thumb { display: block; object-fit: cover; background: #eef1f4; }
   .scan-report .no-image { display: flex; align-items: center; justify-content: center; background: #eef1f4; color: #6b7682; font-size: 10px; text-align: center; }
-  .scan-report .pages { display: flex; justify-content: space-between; }
+  .scan-report .pagination-form { margin-top: 28px; text-align: center; }
+  .scan-report .pagination-form form { justify-content: center; margin: 12px 0 0; }
   .scan-report .skipped { margin-top: 6px; }
   .scan-report .skipped summary { cursor: pointer; }
   .scan-report .skipped p { margin: 6px 0 0 16px; }
@@ -83,9 +84,7 @@
 
     <% if @report.days.empty? %>
       <% mode_note = @report.scan_mode ? " with this scan mode" : "" %>
-      <% if @report.page > 1 %>
-        <p>There are no more days to show.</p>
-      <% elsif @report.any_scans_in_range? %>
+      <% if @report.any_scans_in_range? %>
         <p>This user has scans<%= mode_note %><%= " in these dates" if @report.date_filtered? %>, but no day with <%= Domains::CroupierCore::ScanDayReport::MIN_SCANS_PER_DAY %> or more.</p>
       <% elsif @report.date_filtered? && @report.any_scans? %>
         <p>This user has no scans<%= mode_note %> in these dates. Try a wider range, or clear the dates.</p>
@@ -100,7 +99,12 @@
       <section class="day">
         <h2><%= day.date.strftime("%A %-d %B %Y") %></h2>
         <p class="muted">
-          <%= pluralize(day.scans_count, "scan") %>,
+          <% if day.split? %>
+            <%= pluralize(day.total_scans, "scan") %> this day. This page shows
+            <%= day.first_position %> to <%= day.last_position %>:
+          <% else %>
+            <%= pluralize(day.scans_count, "scan") %>,
+          <% end %>
           <%= pluralize(day.products_count, "product") %>,
           <%= pluralize(day.locations.size, "location stop") %>
         </p>
@@ -150,19 +154,23 @@
       </section>
     <% end %>
 
-    <%# Keeps every filter when moving between pages %>
-    <% page_params = { user_id: @user_id, start_date: @start_date_text.presence, end_date: @end_date_text.presence, scan_mode: @scan_mode } %>
-    <div class="pages">
-      <span>
-        <% if @report.page > 1 %>
-          <%= link_to "Newer days", user_scan_report_domains_croupier_core_scans_path(page_params.merge(page: @report.page - 1)) %>
+    <% if @report.total_pages > 1 %>
+      <nav aria-label="Page navigation" class="pagination-form">
+        <p class="muted">Page <%= @report.page %> of <%= @report.total_pages %> (<%= pluralize(@report.shown_scans_count, "scan") %>)</p>
+
+        <%# Keeps the user, dates and scan mode in every link %>
+        <%= will_paginate @report.pagination, renderer: BootstrapPagination::Rails, class: "pagination justify-content-center" %>
+
+        <%= form_with url: user_scan_report_domains_croupier_core_scans_path, method: :get, local: true do %>
+          <%= hidden_field_tag :user_id, @user_id, id: nil %>
+          <%= hidden_field_tag :start_date, @start_date_text, id: nil %>
+          <%= hidden_field_tag :end_date, @end_date_text, id: nil %>
+          <%= hidden_field_tag :scan_mode, @scan_mode, id: nil %>
+          <%= number_field_tag :page, nil, id: "jump_to_page", class: "jumpto-field", min: 1, max: @report.total_pages,
+                               required: true, placeholder: "Page #", "aria-label": "Page number" %>
+          <%= submit_tag "Goto page", name: nil %>
         <% end %>
-      </span>
-      <span>
-        <% if @report.next_page? %>
-          <%= link_to "Older days", user_scan_report_domains_croupier_core_scans_path(page_params.merge(page: @report.page + 1)) %>
-        <% end %>
-      </span>
-    </div>
+      </nav>
+    <% end %>
   <% end %>
 </div>

@@ -111,6 +111,7 @@ class Domains::CroupierCore::ScansController < ApplicationController
     @users = find_users(user_ids)
     @report = Domains::CroupierCore::ScanAggregateReport.new(
       user_ids,
+      page: params[:page].to_s.first(6),
       start_date: start_date,
       end_date: end_date,
       scan_mode: @scan_mode

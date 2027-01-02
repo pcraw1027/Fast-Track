@@ -20,6 +20,8 @@
   .agg-report td.num, .agg-report th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .agg-report td.time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .agg-report .null-address { color: #8a4b00; font-style: italic; }
+  .agg-report .pagination-form { margin-top: 28px; text-align: center; }
+  .agg-report .pagination-form form { justify-content: center; margin: 12px 0 0; }
 </style>
 
 <div class="agg-report">
@@ -66,8 +68,8 @@
       <section class="user">
         <h2><%= aggregate_user_label(@users, section.user_id) %></h2>
         <p class="muted">
-          <% if section.days.any? %>
-            <%= pluralize(section.scans_count, "scan") %> on <%= pluralize(section.days.size, "date") %>,
+          <% if section.dates_count > 0 %>
+            <%= pluralize(section.scans_count, "scan") %> on <%= pluralize(section.dates_count, "date") %>,
             in <%= pluralize(section.batches_count, "address batch") %>.
           <% elsif section.skipped_days.zero? %>
             <%= @users[section.user_id] ? "No scans" : "No user or scans found with this ID" %><%= " with this scan mode" if @report.scan_mode %><%= " in these dates" if @report.date_filtered? %>.
@@ -87,6 +89,10 @@
               <%= pluralize(day.scans_count, "scan") %>
               <% if day.null_address_scans > 0 %>
                 (<%= day.null_address_scans %> with no address)
+              <% end %>
+              <% if day.split? %>
+                in <%= pluralize(day.total_batches, "address batch") %>.
+                This page shows batches <%= day.first_position %> to <%= day.last_position %>.
               <% end %>
             </p>
 
@@ -125,6 +131,25 @@
           </div>
         <% end %>
       </section>
+    <% end %>
+
+    <% if @report.total_pages > 1 %>
+      <nav aria-label="Page navigation" class="pagination-form">
+        <p class="muted">Page <%= @report.page %> of <%= @report.total_pages %> (<%= pluralize(@report.total_batches, "address batch") %>)</p>
+
+        <%# Keeps the users, dates and scan mode in every link %>
+        <%= will_paginate @report.pagination, renderer: BootstrapPagination::Rails, class: "pagination justify-content-center" %>
+
+        <%= form_with url: scan_aggregate_report_domains_croupier_core_scans_path, method: :get, local: true do %>
+          <%= hidden_field_tag :user_ids, @user_ids_text, id: nil %>
+          <%= hidden_field_tag :start_date, @start_date_text, id: nil %>
+          <%= hidden_field_tag :end_date, @end_date_text, id: nil %>
+          <%= hidden_field_tag :scan_mode, @scan_mode, id: nil %>
+          <%= number_field_tag :page, nil, id: "jump_to_page", class: "jumpto-field", min: 1, max: @report.total_pages,
+                               required: true, placeholder: "Page #", "aria-label": "Page number" %>
+          <%= submit_tag "Goto page", name: nil %>
+        <% end %>
+      </nav>
     <% end %>
   <% end %>
 </div>
